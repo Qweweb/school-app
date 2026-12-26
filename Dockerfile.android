@@ -1,0 +1,100 @@
+FROM eclipse-temurin:17-jdk-jammy
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    ANDROID_HOME=/opt/android-sdk \
+    ANDROID_SDK_ROOT=/opt/android-sdk \
+    NODE_MAJOR=20 \
+    GRADLE_OPTS="-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g"
+
+ENV PATH="${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${PATH}"
+
+# System tools + Node 20 LTS
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      curl unzip ca-certificates gnupg git python3 \
+    && mkdir -p /etc/apt/keyrings \
+    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
+    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_${NODE_MAJOR}.x nodistro main" > /etc/apt/sources.list.d/nodesource.list \
+    && apt-get update && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/*
+
+# Android command-line tools + SDK 35 + Build-Tools 35.0.0
+RUN mkdir -p ${ANDROID_HOME}/cmdline-tools \
+    && curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip \
+    && unzip -q /tmp/cmdline-tools.zip -d ${ANDROID_HOME}/cmdline-tools \
+    && mv ${ANDROID_HOME}/cmdline-tools/cmdline-tools ${ANDROID_HOME}/cmdline-tools/latest \
+    && rm /tmp/cmdline-tools.zip \
+    && yes | sdkmanager --licenses > /dev/null \
+    && sdkmanager --install "platform-tools" "platforms;android-34" "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+
+WORKDIR /app
+
+# Install JS dependencies first for Docker layer caching
+COPY package.json package-lock.json* ./
+RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+
+# Copy project source and assets
+COPY . .
+
+# Production API base URL (inlined into JS bundle during Gradle assembleRelease)
+# Pass via --build-arg EXPO_PUBLIC_API_URL=https://v2.smartschools.cloud and/or docker run -e
+ARG EXPO_PUBLIC_API_URL=""
+ARG REQUIRE_RELEASE_SIGNING="false"
+ENV EXPO_PUBLIC_API_URL="${EXPO_PUBLIC_API_URL}" \
+    REQUIRE_RELEASE_SIGNING="${REQUIRE_RELEASE_SIGNING}"
+
+# Fail loudly at image build time if EXPO_PUBLIC_API_URL is set without https:// or with embedded creds
+RUN if [ -n "${EXPO_PUBLIC_API_URL}" ]; then \
+      case "${EXPO_PUBLIC_API_URL}" in \
+        https://*) ;; \
+        *) echo "ERROR: EXPO_PUBLIC_API_URL must start with https:// (got: ${EXPO_PUBLIC_API_URL})" >&2; exit 1 ;; \
+      esac; \
+      case "${EXPO_PUBLIC_API_URL}" in \
+        *" "*|*"@"*) echo "ERROR: EXPO_PUBLIC_API_URL must not contain whitespace or embedded credentials." >&2; exit 1 ;; \
+      esac; \
+    fi
+
+# Prebuild Android native project cleanly for Expo SDK 52
+RUN npx expo prebuild --platform android --no-install --non-interactive
+
+# Build release APK with optional injected release keystore (mount /keystore/smartschool.jks + env vars)
+# Set REQUIRE_RELEASE_SIGNING=true in production CI to fail loudly instead of building a debug-signed APK.
+CMD ["/bin/bash", "-lc", "\
+  set -euo pipefail; \
+  mkdir -p /out; \
+  if [[ -n \"${EXPO_PUBLIC_API_URL:-}\" && ! \"${EXPO_PUBLIC_API_URL}\" =~ ^https://[^[:space:]/?#@]+([/?#].*)?$ ]]; then \
+    echo \"ERROR: EXPO_PUBLIC_API_URL must use https:// without embedded credentials or whitespace (got: ${EXPO_PUBLIC_API_URL})\" >&2; \
+    exit 1; \
+  fi; \
+  HAS_KEYSTORE=false; \
+  if [[ -f /keystore/smartschool.jks && -n \"${KEYSTORE_PASSWORD:-}\" && -n \"${KEY_ALIAS:-}\" && -n \"${KEY_PASSWORD:-}\" ]]; then \
+    HAS_KEYSTORE=true; \
+  fi; \
+  if [[ \"${REQUIRE_RELEASE_SIGNING:-false}\" == \"true\" ]]; then \
+    if [[ -z \"${EXPO_PUBLIC_API_URL:-}\" ]]; then \
+      echo 'ERROR: EXPO_PUBLIC_API_URL is required when REQUIRE_RELEASE_SIGNING=true.' >&2; \
+      exit 1; \
+    fi; \
+    if [[ \"${EXPO_PUBLIC_API_URL}\" =~ (\\.sslip\\.io|\\.nip\\.io|localhost|127\\.0\\.0\\.1)([/:?#]|$) ]]; then \
+      echo \"ERROR: Temporary/local API URL (${EXPO_PUBLIC_API_URL}) is disallowed when REQUIRE_RELEASE_SIGNING=true.\" >&2; \
+      exit 1; \
+    fi; \
+    if [[ \"${HAS_KEYSTORE}\" != \"true\" ]]; then \
+      echo 'ERROR: REQUIRE_RELEASE_SIGNING=true requires /keystore/smartschool.jks, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD.' >&2; \
+      exit 1; \
+    fi; \
+  fi; \
+  if [[ \"${HAS_KEYSTORE}\" == \"true\" ]]; then \
+    echo 'Building signed release APK with mounted keystore...'; \
+    cd /app/android && ./gradlew assembleRelease --no-daemon \
+      -Pandroid.injected.signing.store.file=/keystore/smartschool.jks \
+      -Pandroid.injected.signing.store.password=\"${KEYSTORE_PASSWORD}\" \
+      -Pandroid.injected.signing.key.alias=\"${KEY_ALIAS}\" \
+      -Pandroid.injected.signing.key.password=\"${KEY_PASSWORD}\"; \
+  else \
+    echo 'WARNING: No release keystore mounted (REQUIRE_RELEASE_SIGNING!=true); building debug-signed release APK.'; \
+    cd /app/android && ./gradlew assembleRelease --no-daemon; \
+  fi; \
+  cp /app/android/app/build/outputs/apk/release/app-release.apk /out/smartschool-v2-release.apk; \
+  /opt/android-sdk/build-tools/35.0.0/apksigner verify --print-certs /out/smartschool-v2-release.apk; \
+  ls -lh /out/smartschool-v2-release.apk \
+"]
