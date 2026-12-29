@@ -34,18 +34,42 @@ export const ParentProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     else setLoading(true);
     setError(null);
     try {
-      const [pRes, nRes, eRes] = await Promise.all([
+      const [pRes, nRes, eRes] = await Promise.allSettled([
         apiRequest<ParentChildrenResponse>('/api/v1/parent/children'),
-        apiRequest<{ data: NoticeRecord[] }>('/api/v1/comms/notices').catch(() => ({ data: [] })),
-        apiRequest<{ data: EventRecord[] }>('/api/v1/comms/events').catch(() => ({ data: [] })),
+        apiRequest<{ data: NoticeRecord[] }>('/api/v1/comms/notices'),
+        apiRequest<{ data: EventRecord[] }>('/api/v1/comms/events'),
       ]);
-      setGuardian(pRes.guardian);
-      setIsPreview(Boolean(pRes.isPreview));
-      const list = pRes.children ?? [];
+      if (pRes.status === 'rejected') {
+        throw pRes.reason;
+      }
+      setGuardian(pRes.value.guardian);
+      setIsPreview(Boolean(pRes.value.isPreview));
+      const list = pRes.value.children ?? [];
       setChildrenList(list);
       setSelectedId((prev) => (prev && list.some((c) => c.id === prev) ? prev : list[0]?.id ?? null));
-      setNotices(nRes.data ?? []);
-      setEvents(eRes.data ?? []);
+
+      const partialErrors: string[] = [];
+      if (nRes.status === 'fulfilled') {
+        setNotices(nRes.value.data ?? []);
+      } else {
+        partialErrors.push(
+          nRes.reason instanceof Error
+            ? `Notices: ${nRes.reason.message}`
+            : 'Unable to load notices.'
+        );
+      }
+      if (eRes.status === 'fulfilled') {
+        setEvents(eRes.value.data ?? []);
+      } else {
+        partialErrors.push(
+          eRes.reason instanceof Error
+            ? `Events: ${eRes.reason.message}`
+            : 'Unable to load events.'
+        );
+      }
+      if (partialErrors.length > 0) {
+        setError(partialErrors.join(' · '));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load children data.');
     } finally {

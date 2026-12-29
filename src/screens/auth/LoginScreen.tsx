@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -13,9 +14,16 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useAuth } from '../../context/AuthContext';
-import { DEFAULT_API_BASE_URL } from '../../lib/api';
-import { Button, Card, ErrorBanner, TextField } from '../../components/ui';
+import {
+  DEFAULT_API_BASE_URL,
+  getApiConfigError,
+  isTemporaryStagingUrl,
+} from '../../lib/api';
+import { Button, Card, ErrorBanner, InfoBanner, TextField } from '../../components/ui';
+import appConfig from '../../../app.json';
 import { colors, radius, spacing } from '../../theme';
+
+const APP_VERSION = appConfig.expo.version;
 
 type AuthStackParamList = {
   Login: undefined;
@@ -40,7 +48,16 @@ const DEV_DEMO_ACCOUNTS: ReadonlyArray<{ label: string; email: string }> = IS_DE
   : [];
 
 export const LoginScreen: React.FC<Props> = ({ navigation }) => {
-  const { signIn, serverUrl, t, locale, changeLocale } = useAuth();
+  const {
+    signIn,
+    serverUrl,
+    sessionError,
+    hasStoredToken,
+    refreshSession,
+    t,
+    locale,
+    changeLocale,
+  } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -49,6 +66,30 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
   const [customUrl, setCustomUrl] = useState(serverUrl || DEFAULT_API_BASE_URL);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const configError = getApiConfigError();
+  const activeBaseUrl = (serverUrl || DEFAULT_API_BASE_URL).replace(/\/+$/, '');
+  const onStagingServer = isTemporaryStagingUrl(activeBaseUrl);
+
+  const openPolicyUrl = async (path: '/privacy' | '/terms', label: string) => {
+    setError(null);
+    const target = `${activeBaseUrl}${path}`;
+    let parsed: URL;
+    try {
+      parsed = new URL(target);
+    } catch {
+      setError(`${label} link is invalid.`);
+      return;
+    }
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+      setError(`${label} requires a secure https:// server URL.`);
+      return;
+    }
+    try {
+      await Linking.openURL(parsed.toString());
+    } catch {
+      setError(`Unable to open ${label}. Visit ${parsed.toString()}`);
+    }
+  };
 
   const handleLogin = async () => {
     setError(null);
@@ -101,7 +142,17 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
           </View>
 
           <Card style={styles.formCard}>
+            {configError ? <ErrorBanner message={configError} /> : null}
+            {!error && sessionError ? (
+              <ErrorBanner
+                message={sessionError}
+                onRetry={hasStoredToken ? () => void refreshSession() : undefined}
+              />
+            ) : null}
             {error ? <ErrorBanner message={error} /> : null}
+            {onStagingServer ? (
+              <InfoBanner message="Connected to a temporary staging server." />
+            ) : null}
 
             <TextField
               label={t('email')}
@@ -126,6 +177,7 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
               onRightPress={() => setShowPassword((v) => !v)}
               containerStyle={{ marginTop: spacing.md }}
             />
+            <Text style={styles.passwordHint}>Password format: 8+ chars, letter + number</Text>
 
             <TouchableOpacity
               onPress={() => navigation.navigate('ForgotPassword', { initialEmail: email })}
@@ -214,6 +266,31 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
               ) : null}
             </>
           ) : null}
+
+          <View style={styles.legalFooter}>
+            <View style={styles.legalLinksRow}>
+              <TouchableOpacity
+                onPress={() => void openPolicyUrl('/privacy', 'Privacy Policy')}
+                hitSlop={6}
+              >
+                <Text style={styles.legalLink}>Privacy Policy</Text>
+              </TouchableOpacity>
+              <Text style={styles.legalSep}>·</Text>
+              <TouchableOpacity
+                onPress={() => void openPolicyUrl('/terms', 'Terms')}
+                hitSlop={6}
+              >
+                <Text style={styles.legalLink}>Terms</Text>
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity
+              onPress={() => void openPolicyUrl('/privacy', 'Account & Data Deletion')}
+              hitSlop={6}
+            >
+              <Text style={styles.legalLink}>Account & Data Deletion Request</Text>
+            </TouchableOpacity>
+            <Text style={styles.versionText}>SmartSchool v{APP_VERSION}</Text>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -270,6 +347,26 @@ const styles = StyleSheet.create({
   toggleText: { fontSize: 13, fontWeight: '600', color: colors.textMuted },
   extraCard: { marginTop: spacing.sm, padding: spacing.md },
   hint: { fontSize: 12, color: colors.textLight, marginTop: 6 },
+  passwordHint: { fontSize: 11.5, color: colors.textLight, marginTop: 4 },
+  legalFooter: {
+    alignItems: 'center',
+    gap: 6,
+    marginTop: spacing.xl,
+    paddingTop: spacing.sm,
+  },
+  legalLinksRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  legalLink: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.primary,
+    textDecorationLine: 'underline',
+  },
+  legalSep: { fontSize: 12, color: colors.textLight },
+  versionText: { fontSize: 11.5, color: colors.textLight, marginTop: 2 },
   demoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   demoChip: {
     width: '48%',

@@ -8,45 +8,42 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const STAGING_FALLBACK_API_BASE_URL = 'https://smartschool.200.234.33.141.sslip.io';
 const ENV_API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').trim();
 
+const TEMP_STAGING_SUFFIXES = [
+  '.sslip.io',
+  '.nip.io',
+  '.traefik.me',
+  '.xip.io',
+  '.localtest.me',
+  '.local',
+];
+const TEMP_STAGING_EXACT = new Set([
+  'sslip.io',
+  'nip.io',
+  'traefik.me',
+  'xip.io',
+  'localtest.me',
+  'localhost',
+]);
+const IPV4_LITERAL_RE = /^(\d{1,3}\.){3}\d{1,3}$/;
+
 export function isTemporaryStagingUrl(url: string): boolean {
   try {
-    return new URL(url).hostname.endsWith('.sslip.io');
+    const host = new URL(url).hostname.toLowerCase().replace(/\.$/, '');
+    if (TEMP_STAGING_EXACT.has(host)) return true;
+    if (TEMP_STAGING_SUFFIXES.some((suffix) => host.endsWith(suffix))) return true;
+    if (IPV4_LITERAL_RE.test(host)) return true;
+    if (host.startsWith('[') && host.endsWith(']')) return true;
+    return false;
   } catch {
     return false;
   }
-}
-
-export const DEFAULT_API_BASE_URL = ENV_API_BASE_URL
-  ? normalizeBaseUrl(ENV_API_BASE_URL)
-  : STAGING_FALLBACK_API_BASE_URL;
-const TOKEN_KEY = 'ss_auth_token';
-const TOKEN_ORIGIN_KEY = 'ss_auth_token_origin';
-const BASE_URL_KEY = 'ss_api_base_url';
-
-let cachedBaseUrl = DEFAULT_API_BASE_URL;
-let cachedToken: string | null = null;
-let onUnauthorized: (() => void) | null = null;
-
-export class ApiError extends Error {
-  status: number;
-  constructor(message: string, status: number) {
-    super(message);
-    this.name = 'ApiError';
-    this.status = status;
-  }
-}
-
-export function setUnauthorizedHandler(handler: (() => void) | null): void {
-  onUnauthorized = handler;
 }
 
 function isDevBuild(): boolean {
   return typeof __DEV__ !== 'undefined' && __DEV__;
 }
 
-export function normalizeBaseUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '');
-  if (!trimmed) return DEFAULT_API_BASE_URL;
+function parseAndValidateBaseUrl(trimmed: string): string {
   const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
   const candidate = hasScheme ? trimmed : `https://${trimmed}`;
 
@@ -70,6 +67,53 @@ export function normalizeBaseUrl(raw: string): string {
   }
 
   return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+}
+
+let envConfigError: string | null = null;
+
+function resolveDefaultApiBaseUrl(): string {
+  if (!ENV_API_BASE_URL) return STAGING_FALLBACK_API_BASE_URL;
+  try {
+    return parseAndValidateBaseUrl(ENV_API_BASE_URL.replace(/\/+$/, ''));
+  } catch (err) {
+    envConfigError =
+      err instanceof Error
+        ? `Invalid server URL configuration: ${err.message}`
+        : 'Invalid server URL configuration.';
+    return STAGING_FALLBACK_API_BASE_URL;
+  }
+}
+
+export const DEFAULT_API_BASE_URL = resolveDefaultApiBaseUrl();
+
+export function getApiConfigError(): string | null {
+  return envConfigError;
+}
+const TOKEN_KEY = 'ss_auth_token';
+const TOKEN_ORIGIN_KEY = 'ss_auth_token_origin';
+const BASE_URL_KEY = 'ss_api_base_url';
+
+let cachedBaseUrl = DEFAULT_API_BASE_URL;
+let cachedToken: string | null = null;
+let onUnauthorized: (() => void) | null = null;
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  onUnauthorized = handler;
+}
+
+export function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return DEFAULT_API_BASE_URL;
+  return parseAndValidateBaseUrl(trimmed);
 }
 
 export async function loadApiConfig(): Promise<{ baseUrl: string; token: string | null }> {
@@ -149,6 +193,7 @@ interface RequestOptions {
   timeoutMs?: number;
   skipAuth?: boolean;
   baseUrlOverride?: string;
+  headers?: Record<string, string>;
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -159,6 +204,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     timeoutMs = 20000,
     skipAuth = false,
     baseUrlOverride,
+    headers: extraHeaders,
   } = options;
 
   const baseUrl = baseUrlOverride ? normalizeBaseUrl(baseUrlOverride) : cachedBaseUrl;
@@ -180,6 +226,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     : `${baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
 
   const headers: Record<string, string> = {
+    ...(extraHeaders ?? {}),
     Accept: 'application/json',
   };
 

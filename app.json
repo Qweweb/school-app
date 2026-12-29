@@ -25,6 +25,12 @@
       },
       "permissions": [
         "android.permission.INTERNET"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
       ]
     },
     "plugins": [
@@ -33,7 +39,8 @@
         "expo-image-picker",
         {
           "photosPermission": "SmartSchool needs access to your photos to upload homework submissions.",
-          "cameraPermission": "SmartSchool needs access to your camera to photograph homework submissions."
+          "cameraPermission": false,
+          "microphonePermission": false
         }
       ],
       [

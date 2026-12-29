@@ -211,7 +211,7 @@ export interface StudentDetailResponse {
     totalDays: number;
     presentDays: number;
     absentDays: number;
-    percentage: number;
+    percentage: number | null;
   };
 }
 
@@ -394,7 +394,7 @@ export interface ReportCardResponse {
     passingMarks: number;
     marksObtained: number;
     isAbsent: boolean;
-    percentage: number;
+    percentage: number | null;
     grade: string;
     remark: string;
     teacherRemarks: string | null;
@@ -402,10 +402,10 @@ export interface ReportCardResponse {
   summary: {
     totalObtained: number;
     totalMax: number;
-    percentage: number;
+    percentage: number | null;
     grade: string;
     remark: string;
-    rank: number;
+    rank: number | null;
     classSize: number;
   };
 }
@@ -584,7 +584,7 @@ export interface ParentChild {
     timetableSlots: TimetableSlot[];
   };
   attendances: Array<{ id: string; date: string; status: AttendanceStatus; remarks: string | null }>;
-  attendanceSummary: { total: number; present: number; absent: number; percentage: number };
+  attendanceSummary: { total: number; present: number; absent: number; percentage: number | null };
   leaveRequests: StudentLeaveRecord[];
   bookIssues: BookIssueRecord[];
   transport: {
@@ -610,7 +610,7 @@ export interface ParentChild {
     subjectsCount: number;
     obtained: number;
     max: number;
-    percentage: number;
+    percentage: number | null;
     grade: string;
     remark: string;
   }>;
@@ -646,7 +646,7 @@ export interface StudentPortalResponse {
     totalDays: number;
     presentDays: number;
     absentDays: number;
-    percentage: number;
+    percentage: number | null;
     recent: Array<{ id: string; date: string; status: AttendanceStatus }>;
   };
   todayTimetable: TimetableSlot[];
@@ -663,7 +663,7 @@ export interface StudentPortalResponse {
     hasMarks: boolean;
     obtained: number;
     max: number;
-    percentage: number;
+    percentage: number | null;
     grade: string;
     schedules: Array<{
       subject: string;

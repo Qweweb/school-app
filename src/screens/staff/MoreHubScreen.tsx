@@ -20,7 +20,7 @@ interface HubItem {
 export const MoreHubScreen: React.FC<{
   navigation: { navigate: (screen: string) => void };
 }> = ({ navigation }) => {
-  const { user, school, t, hasRole, isModuleEnabled } = useAuth();
+  const { user, school, t, hasPermission, isModuleEnabled } = useAuth();
   const isPlatformOnly = user?.role === 'SUPER_ADMIN' && !school;
 
   const items: HubItem[] = [
@@ -32,7 +32,7 @@ export const MoreHubScreen: React.FC<{
       tint: colors.primary,
       bg: colors.primarySoft,
       screen: 'Exams',
-      visible: !isPlatformOnly && hasRole('SCHOOL_ADMIN', 'TEACHER', 'RECEPTIONIST') && isModuleEnabled('Examination'),
+      visible: !isPlatformOnly && hasPermission('exams:read') && isModuleEnabled('Examination'),
     },
     {
       key: 'staff',
@@ -42,7 +42,7 @@ export const MoreHubScreen: React.FC<{
       tint: colors.info,
       bg: colors.infoBg,
       screen: 'StaffLeaves',
-      visible: !isPlatformOnly && isModuleEnabled('Teacher'),
+      visible: !isPlatformOnly && hasPermission('staff:read') && isModuleEnabled('Teacher'),
     },
     {
       key: 'library',
@@ -52,7 +52,7 @@ export const MoreHubScreen: React.FC<{
       tint: colors.warning,
       bg: colors.warningBg,
       screen: 'Library',
-      visible: !isPlatformOnly && isModuleEnabled('Library'),
+      visible: !isPlatformOnly && hasPermission('library:read') && isModuleEnabled('Library'),
     },
     {
       key: 'transport',
@@ -62,7 +62,7 @@ export const MoreHubScreen: React.FC<{
       tint: colors.success,
       bg: colors.successBg,
       screen: 'Transport',
-      visible: !isPlatformOnly && isModuleEnabled('Transport'),
+      visible: !isPlatformOnly && hasPermission('transport:read') && isModuleEnabled('Transport'),
     },
     {
       key: 'hostel',
@@ -72,7 +72,7 @@ export const MoreHubScreen: React.FC<{
       tint: '#7C3AED',
       bg: '#EDE9FE',
       screen: 'Hostel',
-      visible: !isPlatformOnly && isModuleEnabled('Hostel'),
+      visible: !isPlatformOnly && hasPermission('hostel:read') && isModuleEnabled('Hostel'),
     },
     {
       key: 'notices',

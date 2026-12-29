@@ -1,4 +1,6 @@
 import React from 'react';
+import { View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -27,8 +29,8 @@ import { AttendanceScreen } from '../screens/staff/AttendanceScreen';
 import { FeesScreen } from '../screens/staff/FeesScreen';
 import { StaffLeavesScreen } from '../screens/staff/StaffLeavesScreen';
 import { MoreHubScreen } from '../screens/staff/MoreHubScreen';
-import { LoadingView } from '../components/ui';
-import { colors } from '../theme';
+import { ErrorBanner, LoadingView } from '../components/ui';
+import { colors, spacing } from '../theme';
 
 type AuthStackParamList = {
   Login: undefined;
@@ -133,11 +135,19 @@ const StudentTabs: React.FC = () => {
 };
 
 const StaffTabs: React.FC = () => {
-  const { user, school, t } = useAuth();
+  const { user, school, t, hasPermission, isModuleEnabled } = useAuth();
   const isSuper = user?.role === 'SUPER_ADMIN' && !school;
   const isLibrarian = user?.role === 'LIBRARIAN';
   const isTeacher = user?.role === 'TEACHER';
   const isAccountant = user?.role === 'ACCOUNTANT';
+
+  const canReadFees = hasPermission('fees:read') && isModuleEnabled('Finance');
+  const canReadExams = hasPermission('exams:read') && isModuleEnabled('Examination');
+  const canReadStaff = hasPermission('staff:read') && isModuleEnabled('Teacher');
+  const canReadLibrary = hasPermission('library:read') && isModuleEnabled('Library');
+  const canReadTransport = hasPermission('transport:read') && isModuleEnabled('Transport');
+  const canReadStudents = hasPermission('students:read');
+  const canReadAttendance = hasPermission('attendance:read');
 
   if (isSuper) {
     return (
@@ -169,21 +179,27 @@ const StaffTabs: React.FC = () => {
           component={StaffHomeScreen}
           options={{ ...tabScreenOptions('home-outline'), title: t('tabHome'), headerTitle: t('appName') }}
         />
-        <Tab.Screen
-          name="Fees"
-          component={FeesScreen}
-          options={{ ...tabScreenOptions('wallet-outline'), title: t('tabFees') }}
-        />
-        <Tab.Screen
-          name="StaffLeaves"
-          component={StaffLeavesScreen}
-          options={{ ...tabScreenOptions('briefcase-outline'), title: t('staff') }}
-        />
-        <Tab.Screen
-          name="Transport"
-          component={TransportScreen}
-          options={{ ...tabScreenOptions('bus-outline'), title: t('transport') }}
-        />
+        {canReadFees ? (
+          <Tab.Screen
+            name="Fees"
+            component={FeesScreen}
+            options={{ ...tabScreenOptions('wallet-outline'), title: t('tabFees') }}
+          />
+        ) : null}
+        {canReadStaff ? (
+          <Tab.Screen
+            name="StaffLeaves"
+            component={StaffLeavesScreen}
+            options={{ ...tabScreenOptions('briefcase-outline'), title: t('staff') }}
+          />
+        ) : null}
+        {canReadTransport ? (
+          <Tab.Screen
+            name="Transport"
+            component={TransportScreen}
+            options={{ ...tabScreenOptions('bus-outline'), title: t('transport') }}
+          />
+        ) : null}
         <Tab.Screen
           name="More"
           component={MoreHubScreen}
@@ -201,11 +217,13 @@ const StaffTabs: React.FC = () => {
           component={StaffHomeScreen}
           options={{ ...tabScreenOptions('home-outline'), title: t('tabHome'), headerTitle: t('appName') }}
         />
-        <Tab.Screen
-          name="Library"
-          component={LibraryScreen}
-          options={{ ...tabScreenOptions('library-outline'), title: t('tabLibrary') }}
-        />
+        {canReadLibrary ? (
+          <Tab.Screen
+            name="Library"
+            component={LibraryScreen}
+            options={{ ...tabScreenOptions('library-outline'), title: t('tabLibrary') }}
+          />
+        ) : null}
         <Tab.Screen
           name="Notices"
           component={NoticesEventsScreen}
@@ -227,29 +245,41 @@ const StaffTabs: React.FC = () => {
         component={StaffHomeScreen}
         options={{ ...tabScreenOptions('home-outline'), title: t('tabHome'), headerTitle: t('appName') }}
       />
-      <Tab.Screen
-        name="Students"
-        component={StudentsScreen}
-        options={{ ...tabScreenOptions('people-outline'), title: t('tabStudents') }}
-      />
-      <Tab.Screen
-        name="Attend"
-        component={AttendanceScreen}
-        options={{ ...tabScreenOptions('checkmark-circle-outline'), title: t('tabAttend') }}
-      />
-      {isTeacher ? (
+      {canReadStudents ? (
         <Tab.Screen
-          name="Exams"
-          component={ExamsScreen}
-          options={{ ...tabScreenOptions('ribbon-outline'), title: t('tabExams') }}
+          name="Students"
+          component={StudentsScreen}
+          options={{ ...tabScreenOptions('people-outline'), title: t('tabStudents') }}
         />
-      ) : (
+      ) : null}
+      {canReadAttendance ? (
+        <Tab.Screen
+          name="Attend"
+          component={AttendanceScreen}
+          options={{ ...tabScreenOptions('checkmark-circle-outline'), title: t('tabAttend') }}
+        />
+      ) : null}
+      {isTeacher ? (
+        canReadExams ? (
+          <Tab.Screen
+            name="Exams"
+            component={ExamsScreen}
+            options={{ ...tabScreenOptions('ribbon-outline'), title: t('tabExams') }}
+          />
+        ) : null
+      ) : canReadFees ? (
         <Tab.Screen
           name="Fees"
           component={FeesScreen}
           options={{ ...tabScreenOptions('wallet-outline'), title: t('tabFees') }}
         />
-      )}
+      ) : canReadTransport ? (
+        <Tab.Screen
+          name="Transport"
+          component={TransportScreen}
+          options={{ ...tabScreenOptions('bus-outline'), title: t('transport') }}
+        />
+      ) : null}
       <Tab.Screen
         name="More"
         component={MoreHubScreen}
@@ -260,19 +290,31 @@ const StaffTabs: React.FC = () => {
 };
 
 const StaffNavigator: React.FC = () => {
-  const { t } = useAuth();
+  const { user, school, t, hasPermission, isModuleEnabled } = useAuth();
+  const isPlatformOnly = user?.role === 'SUPER_ADMIN' && !school;
+
   return (
     <StaffRootStack.Navigator screenOptions={sharedHeaderOptions}>
       <StaffRootStack.Screen name="StaffTabs" component={StaffTabs} options={{ headerShown: false }} />
-      <StaffRootStack.Screen name="Exams" component={ExamsScreen} options={{ title: t('tabExams') }} />
-      <StaffRootStack.Screen
-        name="StaffLeaves"
-        component={StaffLeavesScreen}
-        options={{ title: `${t('staff')} & ${t('tabLeave')}` }}
-      />
-      <StaffRootStack.Screen name="Library" component={LibraryScreen} options={{ title: t('library') }} />
-      <StaffRootStack.Screen name="Transport" component={TransportScreen} options={{ title: t('transport') }} />
-      <StaffRootStack.Screen name="Hostel" component={HostelScreen} options={{ title: t('hostel') }} />
+      {!isPlatformOnly && hasPermission('exams:read') && isModuleEnabled('Examination') ? (
+        <StaffRootStack.Screen name="Exams" component={ExamsScreen} options={{ title: t('tabExams') }} />
+      ) : null}
+      {!isPlatformOnly && hasPermission('staff:read') && isModuleEnabled('Teacher') ? (
+        <StaffRootStack.Screen
+          name="StaffLeaves"
+          component={StaffLeavesScreen}
+          options={{ title: `${t('staff')} & ${t('tabLeave')}` }}
+        />
+      ) : null}
+      {!isPlatformOnly && hasPermission('library:read') && isModuleEnabled('Library') ? (
+        <StaffRootStack.Screen name="Library" component={LibraryScreen} options={{ title: t('library') }} />
+      ) : null}
+      {!isPlatformOnly && hasPermission('transport:read') && isModuleEnabled('Transport') ? (
+        <StaffRootStack.Screen name="Transport" component={TransportScreen} options={{ title: t('transport') }} />
+      ) : null}
+      {!isPlatformOnly && hasPermission('hostel:read') && isModuleEnabled('Hostel') ? (
+        <StaffRootStack.Screen name="Hostel" component={HostelScreen} options={{ title: t('hostel') }} />
+      ) : null}
       <StaffRootStack.Screen name="Notices" component={NoticesEventsScreen} options={{ title: t('notices') }} />
       <StaffRootStack.Screen name="Profile" component={ProfileScreen} options={{ title: t('tabProfile') }} />
     </StaffRootStack.Navigator>
@@ -280,30 +322,37 @@ const StaffNavigator: React.FC = () => {
 };
 
 export const RootNavigator: React.FC = () => {
-  const { bootstrapping, user } = useAuth();
+  const { bootstrapping, user, sessionError, refreshSession } = useAuth();
 
   if (bootstrapping) {
     return <LoadingView label="Starting SmartSchool v2…" />;
   }
 
   return (
-    <NavigationContainer>
-      {!user ? (
-        <AuthStack.Navigator screenOptions={{ headerShown: false }}>
-          <AuthStack.Screen name="Login" component={LoginScreen} />
-          <AuthStack.Screen
-            name="ForgotPassword"
-            component={ForgotPasswordScreen}
-            options={{ headerShown: true, title: 'Reset Password', ...sharedHeaderOptions }}
-          />
-        </AuthStack.Navigator>
-      ) : user.role === 'PARENT' ? (
-        <ParentTabs />
-      ) : user.role === 'STUDENT' ? (
-        <StudentTabs />
-      ) : (
-        <StaffNavigator />
-      )}
-    </NavigationContainer>
+    <View style={{ flex: 1 }}>
+      {user && sessionError ? (
+        <SafeAreaView edges={['top']} style={{ backgroundColor: colors.dangerBg, paddingHorizontal: spacing.md, paddingTop: spacing.xs }}>
+          <ErrorBanner message={sessionError} onRetry={() => void refreshSession()} />
+        </SafeAreaView>
+      ) : null}
+      <NavigationContainer>
+        {!user ? (
+          <AuthStack.Navigator screenOptions={{ headerShown: false }}>
+            <AuthStack.Screen name="Login" component={LoginScreen} />
+            <AuthStack.Screen
+              name="ForgotPassword"
+              component={ForgotPasswordScreen}
+              options={{ headerShown: true, title: 'Reset Password', ...sharedHeaderOptions }}
+            />
+          </AuthStack.Navigator>
+        ) : user.role === 'PARENT' ? (
+          <ParentTabs />
+        ) : user.role === 'STUDENT' ? (
+          <StudentTabs />
+        ) : (
+          <StaffNavigator />
+        )}
+      </NavigationContainer>
+    </View>
   );
 };

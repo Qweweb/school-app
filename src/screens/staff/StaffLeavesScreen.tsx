@@ -47,16 +47,26 @@ export const StaffLeavesScreen: React.FC = () => {
     setError(null);
     try {
       const qs = q.trim() ? `?q=${encodeURIComponent(q.trim())}` : '';
-      const [sRes, lRes, ltRes] = await Promise.all([
+      const [sRes, lRes, ltRes] = await Promise.allSettled([
         apiRequest<{ data: StaffRecord[] }>(`/api/v1/staff${qs}`),
         apiRequest<StaffLeavesResponse>('/api/v1/staff/leaves'),
-        apiRequest<{ data: LeaveTypeRecord[] }>('/api/v1/staff/leave-types').catch(() => ({ data: [] })),
+        apiRequest<{ data: LeaveTypeRecord[] }>('/api/v1/staff/leave-types'),
       ]);
-      setStaff(sRes.data ?? []);
-      setLeavesRes(lRes);
-      const activeTypes = (ltRes.data ?? []).filter((lt) => lt.isActive);
-      setLeaveTypes(activeTypes);
-      setLeaveTypeId((prev) => prev || activeTypes[0]?.id || '');
+      if (sRes.status === 'rejected') throw sRes.reason;
+      if (lRes.status === 'rejected') throw lRes.reason;
+      setStaff(sRes.value.data ?? []);
+      setLeavesRes(lRes.value);
+      if (ltRes.status === 'fulfilled') {
+        const activeTypes = (ltRes.value.data ?? []).filter((lt) => lt.isActive);
+        setLeaveTypes(activeTypes);
+        setLeaveTypeId((prev) => prev || activeTypes[0]?.id || '');
+      } else {
+        setError(
+          ltRes.reason instanceof Error
+            ? `Unable to load leave types: ${ltRes.reason.message}`
+            : 'Unable to load leave types.'
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : t('errorGeneric'));
     } finally {

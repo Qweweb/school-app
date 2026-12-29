@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   RefreshControl,
   ScrollView,
@@ -11,7 +11,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useDialog } from '../../context/DialogContext';
 import { apiRequest } from '../../lib/api';
-import { formatDate, formatINR, openWhatsApp } from '../../lib/format';
+import { formatDate, formatINR, isValidISODate, openWhatsApp } from '../../lib/format';
 import type { FeeInvoiceRecord, FeeInvoicesResponse, PaymentMethod } from '../../types';
 import {
   Badge,
@@ -30,6 +30,12 @@ import { colors, radius, spacing } from '../../theme';
 type StatusFilter = '' | 'PENDING' | 'OVERDUE' | 'PARTIAL' | 'PAID';
 const METHODS: PaymentMethod[] = ['CASH', 'UPI', 'BANK', 'CHEQUE'];
 
+function generateIdempotencyKey(): string {
+  const randA = Math.random().toString(16).slice(2, 10);
+  const randB = Math.random().toString(16).slice(2, 10);
+  return `fee-${Date.now().toString(36)}-${randA}-${randB}`;
+}
+
 export const FeesScreen: React.FC = () => {
   const { t, canCollectFees } = useAuth();
   const dialog = useDialog();
@@ -46,9 +52,16 @@ export const FeesScreen: React.FC = () => {
   const [payAmount, setPayAmount] = useState('');
   const [method, setMethod] = useState<PaymentMethod>('CASH');
   const [referenceNo, setReferenceNo] = useState('');
+  const [chequeBank, setChequeBank] = useState('');
+  const [chequeDate, setChequeDate] = useState('');
   const [sendWhatsApp, setSendWhatsApp] = useState(true);
   const [collecting, setCollecting] = useState(false);
   const [remindingId, setRemindingId] = useState<string | null>(null);
+  const idempotencyKeyRef = useRef<string | null>(null);
+
+  const resetDraftKey = () => {
+    idempotencyKeyRef.current = null;
+  };
 
   const load = useCallback(async (isPull = false) => {
     if (isPull) setRefreshing(true);
@@ -78,36 +91,76 @@ export const FeesScreen: React.FC = () => {
 
   const openCollect = (inv: FeeInvoiceRecord) => {
     const due = Math.max(0, inv.totalInr - inv.paidInr);
+    resetDraftKey();
     setSelectedInv(inv);
     setPayAmount(String(due));
     setMethod('CASH');
     setReferenceNo('');
+    setChequeBank('');
+    setChequeDate('');
     setSendWhatsApp(true);
   };
 
   const handleCollect = async () => {
     if (!selectedInv) return;
-    const amt = Math.round(Number(payAmount));
-    if (!Number.isFinite(amt) || amt <= 0) {
+    const trimmedAmt = payAmount.trim();
+    if (!/^\d+$/.test(trimmedAmt)) {
       dialog.alert({
         title: 'Invalid Amount',
-        message: 'Enter a valid amount greater than ₹0.',
+        message: 'Enter a whole rupee amount greater than ₹0 (no decimals).',
         tone: 'warning',
       });
       return;
     }
+    const amt = Number(trimmedAmt);
+    const due = Math.max(0, selectedInv.totalInr - selectedInv.paidInr);
+    if (!Number.isSafeInteger(amt) || amt <= 0) {
+      dialog.alert({
+        title: 'Invalid Amount',
+        message: 'Enter a valid whole rupee amount greater than ₹0.',
+        tone: 'warning',
+      });
+      return;
+    }
+    if (amt > due) {
+      dialog.alert({
+        title: 'Amount Exceeds Balance',
+        message: `Enter an amount up to ${formatINR(due)}.`,
+        tone: 'warning',
+      });
+      return;
+    }
+    const trimmedChequeDate = chequeDate.trim();
+    if (method === 'CHEQUE' && trimmedChequeDate && !isValidISODate(trimmedChequeDate)) {
+      dialog.alert({
+        title: 'Invalid Cheque Date',
+        message: 'Use YYYY-MM-DD format for the cheque date.',
+        tone: 'warning',
+      });
+      return;
+    }
+
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = generateIdempotencyKey();
+    }
+    const idempotencyKey = idempotencyKeyRef.current;
+
     setCollecting(true);
     try {
       const res = await apiRequest<{ ok: boolean; receiptNo: string }>('/api/v1/finance/payments', {
         method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
         body: {
           invoiceId: selectedInv.id,
           amountInr: amt,
           method,
           referenceNo: referenceNo.trim() || undefined,
+          chequeBank: method === 'CHEQUE' ? chequeBank.trim() || undefined : undefined,
+          chequeDate: method === 'CHEQUE' ? trimmedChequeDate || undefined : undefined,
           sendWhatsApp,
         },
       });
+      resetDraftKey();
       dialog.alert({
         title: 'Payment Collected',
         message: `Payment recorded. Receipt No: ${res.receiptNo}`,
@@ -136,16 +189,34 @@ export const FeesScreen: React.FC = () => {
       if (res.sent > 0) {
         dialog.alert({
           title: 'Reminder Sent',
-          message: 'WhatsApp fee due reminder queued/sent.',
+          message: `WhatsApp fee due reminder queued/sent (${res.sent}).`,
           tone: 'success',
           icon: 'logo-whatsapp',
         });
       } else if (inv.student?.parentWhatsapp) {
         const due = Math.max(0, inv.totalInr - inv.paidInr);
-        await openWhatsApp(
-          inv.student.parentWhatsapp,
-          `Fee reminder: ${formatINR(due)} is pending for ${inv.student.fullName} (${inv.title}, due ${formatDate(inv.dueDate)}).`
-        );
+        const parentPhone = inv.student.parentWhatsapp;
+        const studentName = inv.student.fullName;
+        dialog.confirm({
+          title: 'Automated Reminder Not Sent',
+          message:
+            'No automated WhatsApp reminder was sent (sent: 0). Open WhatsApp to send a manual reminder instead?',
+          confirmLabel: 'Open WhatsApp',
+          cancelLabel: t('close'),
+          tone: 'warning',
+          icon: 'logo-whatsapp',
+          onConfirm: () =>
+            openWhatsApp(
+              parentPhone,
+              `Fee reminder: ${formatINR(due)} is pending for ${studentName} (${inv.title}, due ${formatDate(inv.dueDate)}).`
+            ),
+        });
+      } else {
+        dialog.alert({
+          title: 'Reminder Not Sent',
+          message: 'No automated WhatsApp reminder was sent (sent: 0), and no parent WhatsApp number is on record.',
+          tone: 'warning',
+        });
       }
     } catch (err) {
       dialog.alert({
@@ -282,8 +353,11 @@ export const FeesScreen: React.FC = () => {
             <TextField
               label={t('amount')}
               value={payAmount}
-              onChangeText={setPayAmount}
-              keyboardType="numeric"
+              onChangeText={(val) => {
+                resetDraftKey();
+                setPayAmount(val);
+              }}
+              keyboardType="number-pad"
               containerStyle={{ marginTop: spacing.md }}
             />
 
@@ -294,7 +368,10 @@ export const FeesScreen: React.FC = () => {
                 return (
                   <TouchableOpacity
                     key={m}
-                    onPress={() => setMethod(m)}
+                    onPress={() => {
+                      resetDraftKey();
+                      setMethod(m);
+                    }}
                     style={[styles.methodChip, active ? styles.methodChipActive : null]}
                   >
                     <Text style={[styles.methodText, active ? { color: '#FFFFFF' } : null]}>{m}</Text>
@@ -306,16 +383,47 @@ export const FeesScreen: React.FC = () => {
             <TextField
               label={t('referenceNo')}
               value={referenceNo}
-              onChangeText={setReferenceNo}
+              onChangeText={(val) => {
+                resetDraftKey();
+                setReferenceNo(val);
+              }}
               placeholder="UTR / Cheque no."
               containerStyle={{ marginTop: spacing.md }}
             />
+
+            {method === 'CHEQUE' ? (
+              <>
+                <TextField
+                  label="Cheque Bank (optional)"
+                  value={chequeBank}
+                  onChangeText={(val) => {
+                    resetDraftKey();
+                    setChequeBank(val);
+                  }}
+                  placeholder="e.g. State Bank of India"
+                  containerStyle={{ marginTop: spacing.md }}
+                />
+                <TextField
+                  label="Cheque Date (YYYY-MM-DD, optional)"
+                  value={chequeDate}
+                  onChangeText={(val) => {
+                    resetDraftKey();
+                    setChequeDate(val);
+                  }}
+                  placeholder="YYYY-MM-DD"
+                  containerStyle={{ marginTop: spacing.md }}
+                />
+              </>
+            ) : null}
 
             <View style={styles.switchRow}>
               <Text style={styles.switchLbl}>{t('sendWaReceipt')}</Text>
               <Switch
                 value={sendWhatsApp}
-                onValueChange={setSendWhatsApp}
+                onValueChange={(val) => {
+                  resetDraftKey();
+                  setSendWhatsApp(val);
+                }}
                 trackColor={{ true: colors.primaryLight, false: colors.borderStrong }}
                 thumbColor={sendWhatsApp ? colors.primary : '#FFFFFF'}
               />

@@ -6,6 +6,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider } from './src/context/AuthContext';
 import { DialogProvider } from './src/context/DialogContext';
+import { ErrorBoundary } from './src/components/ErrorBoundary';
 import { RootNavigator } from './src/navigation/RootNavigator';
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -28,12 +29,14 @@ export default function App() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <AuthProvider>
-          <DialogProvider>
-            <StatusBar style="dark" />
-            <RootNavigator />
-          </DialogProvider>
-        </AuthProvider>
+        <ErrorBoundary>
+          <AuthProvider>
+            <DialogProvider>
+              <StatusBar style="dark" />
+              <RootNavigator />
+            </DialogProvider>
+          </AuthProvider>
+        </ErrorBoundary>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

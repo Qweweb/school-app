@@ -129,11 +129,27 @@ export const ParentHomeScreen: React.FC = () => {
       <View style={styles.kpiGrid}>
         <KpiTile
           label={t('attendance')}
-          value={`${selectedChild.attendanceSummary.percentage}%`}
+          value={
+            selectedChild.attendanceSummary.percentage != null
+              ? `${selectedChild.attendanceSummary.percentage}%`
+              : '—'
+          }
           sublabel={`${selectedChild.attendanceSummary.present}/${selectedChild.attendanceSummary.total} days`}
           icon="checkmark-circle-outline"
-          tint={selectedChild.attendanceSummary.percentage >= 75 ? colors.success : colors.danger}
-          tintBg={selectedChild.attendanceSummary.percentage >= 75 ? colors.successBg : colors.dangerBg}
+          tint={
+            selectedChild.attendanceSummary.percentage == null
+              ? colors.textMuted
+              : selectedChild.attendanceSummary.percentage >= 75
+              ? colors.success
+              : colors.danger
+          }
+          tintBg={
+            selectedChild.attendanceSummary.percentage == null
+              ? colors.surfaceAlt
+              : selectedChild.attendanceSummary.percentage >= 75
+              ? colors.successBg
+              : colors.dangerBg
+          }
         />
         <KpiTile
           label={t('pending')}

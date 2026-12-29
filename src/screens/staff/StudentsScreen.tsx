@@ -223,7 +223,11 @@ export const StudentsScreen: React.FC = () => {
             />
             <InfoRow
               label={t('attendance')}
-              value={`${detail.attendanceSummary.percentage}% (${detail.attendanceSummary.presentDays}/${detail.attendanceSummary.totalDays})`}
+              value={`${
+                detail.attendanceSummary.percentage != null
+                  ? `${detail.attendanceSummary.percentage}%`
+                  : '—'
+              } (${detail.attendanceSummary.presentDays}/${detail.attendanceSummary.totalDays})`}
             />
             <InfoRow label="Gender" value={detail.data.gender} />
             <InfoRow label="DOB" value={formatDate(detail.data.dob)} />

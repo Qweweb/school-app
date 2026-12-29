@@ -136,11 +136,23 @@ export const StudentHomeScreen: React.FC = () => {
       <View style={styles.kpiGrid}>
         <KpiTile
           label={t('attendance')}
-          value={`${data.attendance.percentage}%`}
+          value={data.attendance.percentage != null ? `${data.attendance.percentage}%` : '—'}
           sublabel={`${data.attendance.presentDays}/${data.attendance.totalDays} days`}
           icon="checkmark-circle-outline"
-          tint={data.attendance.percentage >= 75 ? colors.success : colors.danger}
-          tintBg={data.attendance.percentage >= 75 ? colors.successBg : colors.dangerBg}
+          tint={
+            data.attendance.percentage == null
+              ? colors.textMuted
+              : data.attendance.percentage >= 75
+              ? colors.success
+              : colors.danger
+          }
+          tintBg={
+            data.attendance.percentage == null
+              ? colors.surfaceAlt
+              : data.attendance.percentage >= 75
+              ? colors.successBg
+              : colors.dangerBg
+          }
         />
         <KpiTile
           label={t('homework')}

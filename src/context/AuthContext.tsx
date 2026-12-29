@@ -1,8 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
+  ApiError,
   apiRequest,
   getApiBaseUrl,
   loadApiConfig,
+  normalizeBaseUrl,
   setApiBaseUrl,
   setAuthToken,
   setUnauthorizedHandler,
@@ -18,6 +20,98 @@ import type {
   UserRole,
 } from '../types';
 
+/**
+ * Subset of backend RBAC permissions mirrored verbatim from smartschool-v2/src/lib/rbac.ts.
+ */
+export type AppPermission =
+  | 'students:read'
+  | 'staff:read'
+  | 'attendance:read'
+  | 'attendance:write'
+  | 'exams:read'
+  | 'fees:read'
+  | 'fees:collect'
+  | 'library:read'
+  | 'library:manage'
+  | 'transport:read'
+  | 'hostel:read';
+
+const ROLE_PERMISSION_MAP: Record<UserRole, ReadonlySet<AppPermission>> = {
+  SUPER_ADMIN: new Set<AppPermission>([
+    'students:read',
+    'staff:read',
+    'attendance:read',
+    'attendance:write',
+    'exams:read',
+    'fees:read',
+    'fees:collect',
+    'library:read',
+    'library:manage',
+    'transport:read',
+    'hostel:read',
+  ]),
+  SCHOOL_ADMIN: new Set<AppPermission>([
+    'students:read',
+    'staff:read',
+    'attendance:read',
+    'attendance:write',
+    'exams:read',
+    'fees:read',
+    'fees:collect',
+    'library:read',
+    'library:manage',
+    'transport:read',
+    'hostel:read',
+  ]),
+  ACCOUNTANT: new Set<AppPermission>([
+    'staff:read',
+    'fees:read',
+    'fees:collect',
+    'transport:read',
+    'hostel:read',
+  ]),
+  TEACHER: new Set<AppPermission>([
+    'students:read',
+    'attendance:read',
+    'attendance:write',
+    'exams:read',
+    'library:read',
+  ]),
+  LIBRARIAN: new Set<AppPermission>(['library:read', 'library:manage']),
+  RECEPTIONIST: new Set<AppPermission>([
+    'students:read',
+    'attendance:read',
+    'transport:read',
+    'hostel:read',
+  ]),
+  PARENT: new Set<AppPermission>([
+    'students:read',
+    'attendance:read',
+    'exams:read',
+    'fees:read',
+    'library:read',
+    'transport:read',
+    'hostel:read',
+  ]),
+  STUDENT: new Set<AppPermission>([
+    'students:read',
+    'attendance:read',
+    'exams:read',
+    'library:read',
+    'transport:read',
+    'hostel:read',
+  ]),
+};
+
+function isSessionInvalidError(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false;
+  if (err.status === 401) return true;
+  if (err.status === 403 && /suspend|disabl|deactivat|inactive/i.test(err.message)) {
+    return true;
+  }
+  return false;
+}
+
 interface AuthContextValue {
   bootstrapping: boolean;
   user: AuthUser | null;
@@ -26,13 +120,17 @@ interface AuthContextValue {
   featureFlags: Record<string, boolean>;
   locale: Locale;
   serverUrl: string;
+  sessionError: string | null;
+  hasStoredToken: boolean;
   t: (key: TranslationKey) => string;
   signIn: (email: string, password: string, customServerUrl?: string) => Promise<void>;
   signOut: () => Promise<void>;
   refreshSession: () => Promise<void>;
+  clearSessionError: () => void;
   changeLocale: (next: Locale) => Promise<void>;
   updateServerUrl: (url: string) => Promise<string>;
   hasRole: (...roles: UserRole[]) => boolean;
+  hasPermission: (permission: AppPermission) => boolean;
   canCollectFees: boolean;
   canManageLibrary: boolean;
   canMarkAttendance: boolean;
@@ -49,12 +147,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [featureFlags, setFeatureFlags] = useState<Record<string, boolean>>({});
   const [locale, setLocale] = useState<Locale>('en');
   const [serverUrl, setServerUrl] = useState<string>(getApiBaseUrl());
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const [hasStoredToken, setHasStoredToken] = useState<boolean>(false);
 
   const clearLocalSession = useCallback(async () => {
     setUser(null);
     setSchool(null);
     setAcademicYear(null);
     setFeatureFlags({});
+    setSessionError(null);
+    setHasStoredToken(false);
     await setAuthToken(null);
   }, []);
 
@@ -71,6 +173,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSchool(me.school);
     setAcademicYear(me.currentAcademicYear);
     setFeatureFlags(me.featureFlags ?? {});
+    setSessionError(null);
     if (me.user.locale === 'gu' || me.user.locale === 'en') {
       setLocale(me.user.locale);
       await setStoredLocale(me.user.locale);
@@ -88,11 +191,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!active) return;
         setServerUrl(baseUrl);
         setLocale(savedLocale);
+        setHasStoredToken(Boolean(token));
         if (token) {
           try {
             await hydrateMe();
-          } catch {
-            await clearLocalSession();
+          } catch (err) {
+            if (!active) return;
+            if (isSessionInvalidError(err)) {
+              await clearLocalSession();
+            } else {
+              setSessionError(
+                err instanceof Error
+                  ? `Unable to restore session: ${err.message}`
+                  : 'Unable to reach server to restore your session.'
+              );
+            }
           }
         }
       } finally {
@@ -106,26 +219,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signIn = useCallback(
     async (email: string, password: string, customServerUrl?: string) => {
-      const targetUrl = customServerUrl ? await setApiBaseUrl(customServerUrl) : getApiBaseUrl();
-      setServerUrl(targetUrl);
+      setSessionError(null);
+      const candidateUrl = customServerUrl ? normalizeBaseUrl(customServerUrl) : getApiBaseUrl();
 
       const res = await apiRequest<LoginResponse>('/api/v1/auth/login', {
         method: 'POST',
         body: { email: email.trim().toLowerCase(), password },
         skipAuth: true,
-        baseUrlOverride: targetUrl,
+        baseUrlOverride: candidateUrl,
       });
 
+      const committedUrl = customServerUrl ? await setApiBaseUrl(candidateUrl) : candidateUrl;
+      setServerUrl(committedUrl);
       await setAuthToken(res.token);
+      setHasStoredToken(true);
       setUser(res.user);
       setSchool(res.school);
       if (res.user.locale === 'gu' || res.user.locale === 'en') {
         setLocale(res.user.locale);
         await setStoredLocale(res.user.locale);
       }
-      await hydrateMe().catch(() => undefined);
+      try {
+        await hydrateMe();
+      } catch (err) {
+        if (isSessionInvalidError(err)) {
+          await clearLocalSession();
+          throw err;
+        }
+        setSessionError(
+          err instanceof Error
+            ? `Signed in, but could not load school settings: ${err.message}`
+            : 'Signed in, but could not load school settings.'
+        );
+      }
     },
-    [hydrateMe]
+    [hydrateMe, clearLocalSession]
   );
 
   const signOut = useCallback(async () => {
@@ -139,8 +267,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [clearLocalSession]);
 
   const refreshSession = useCallback(async () => {
-    await hydrateMe();
-  }, [hydrateMe]);
+    try {
+      await hydrateMe();
+    } catch (err) {
+      if (isSessionInvalidError(err)) {
+        await clearLocalSession();
+        return;
+      }
+      setSessionError(
+        err instanceof Error
+          ? `Unable to refresh session: ${err.message}`
+          : 'Unable to reach server.'
+      );
+    }
+  }, [hydrateMe, clearLocalSession]);
+
+  const clearSessionError = useCallback(() => setSessionError(null), []);
 
   const changeLocale = useCallback(async (next: Locale) => {
     setLocale(next);
@@ -169,6 +311,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [user]
   );
 
+  const hasPermission = useCallback(
+    (permission: AppPermission) =>
+      user ? ROLE_PERMISSION_MAP[user.role]?.has(permission) ?? false : false,
+    [user]
+  );
+
   const isModuleEnabled = useCallback(
     (key: string) => (featureFlags[key] === undefined ? true : featureFlags[key]),
     [featureFlags]
@@ -183,16 +331,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       featureFlags,
       locale,
       serverUrl,
+      sessionError,
+      hasStoredToken,
       t,
       signIn,
       signOut,
       refreshSession,
+      clearSessionError,
       changeLocale,
       updateServerUrl,
       hasRole,
-      canCollectFees: hasRole('SUPER_ADMIN', 'SCHOOL_ADMIN', 'ACCOUNTANT'),
-      canManageLibrary: hasRole('SUPER_ADMIN', 'SCHOOL_ADMIN', 'LIBRARIAN'),
-      canMarkAttendance: hasRole('SUPER_ADMIN', 'SCHOOL_ADMIN', 'TEACHER'),
+      hasPermission,
+      canCollectFees: hasPermission('fees:collect'),
+      canManageLibrary: hasPermission('library:manage'),
+      canMarkAttendance: hasPermission('attendance:write'),
       isModuleEnabled,
     }),
     [
@@ -203,13 +355,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       featureFlags,
       locale,
       serverUrl,
+      sessionError,
+      hasStoredToken,
       t,
       signIn,
       signOut,
       refreshSession,
+      clearSessionError,
       changeLocale,
       updateServerUrl,
       hasRole,
+      hasPermission,
       isModuleEnabled,
     ]
   );

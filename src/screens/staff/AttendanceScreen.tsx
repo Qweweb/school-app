@@ -148,6 +148,8 @@ export const AttendanceScreen: React.FC = () => {
         saved: number;
         absentCount: number;
         alertsSent: number;
+        alertsQueued?: number;
+        alertsDeduplicated?: number;
       }>('/api/v1/attendance/students', {
         method: 'POST',
         body: {
@@ -161,10 +163,16 @@ export const AttendanceScreen: React.FC = () => {
           })),
         },
       });
+      const alertParts: string[] = [];
+      if (res.alertsSent > 0) alertParts.push(`sent: ${res.alertsSent}`);
+      if ((res.alertsQueued ?? 0) > 0) alertParts.push(`queued: ${res.alertsQueued}`);
+      if ((res.alertsDeduplicated ?? 0) > 0) {
+        alertParts.push(`deduplicated: ${res.alertsDeduplicated}`);
+      }
       dialog.alert({
         title: t('attendanceSaved'),
         message: `Saved ${res.saved} students (${res.absentCount} absent)${
-          res.alertsSent > 0 ? `. WhatsApp alerts sent: ${res.alertsSent}` : ''
+          alertParts.length > 0 ? `. WhatsApp alerts ${alertParts.join(', ')}` : ''
         }.`,
         tone: 'success',
       });

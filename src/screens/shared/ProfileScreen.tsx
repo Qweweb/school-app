@@ -1,14 +1,24 @@
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { Linking, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { useDialog } from '../../context/DialogContext';
-import { apiRequest } from '../../lib/api';
+import { apiRequest, DEFAULT_API_BASE_URL, isTemporaryStagingUrl } from '../../lib/api';
 import { roleLabel } from '../../lib/format';
-import { Badge, Button, Card, ErrorBanner, InfoRow, ModalSheet, TextField } from '../../components/ui';
+import {
+  Badge,
+  Button,
+  Card,
+  ErrorBanner,
+  InfoBanner,
+  InfoRow,
+  ModalSheet,
+  TextField,
+} from '../../components/ui';
+import appConfig from '../../../app.json';
 import { colors, radius, spacing } from '../../theme';
 
-const APP_VERSION = '1.0.1';
+const APP_VERSION = appConfig.expo.version;
 
 export const ProfileScreen: React.FC = () => {
   const { user, school, academicYear, locale, serverUrl, t, changeLocale, signOut } = useAuth();
@@ -29,8 +39,15 @@ export const ProfileScreen: React.FC = () => {
 
   const handleChangePassword = async () => {
     setPwError(null);
-    if (!currentPassword || newPassword.length < 8) {
-      setPwError('Enter your current password and a new password (min 8 characters).');
+    if (
+      !currentPassword ||
+      newPassword.length < 8 ||
+      !/[A-Za-z]/.test(newPassword) ||
+      !/\d/.test(newPassword)
+    ) {
+      setPwError(
+        'Enter your current password and a new password (8+ chars, letter + number).'
+      );
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -72,7 +89,41 @@ export const ProfileScreen: React.FC = () => {
     });
   };
 
+  const activeBaseUrl = (serverUrl || DEFAULT_API_BASE_URL).replace(/\/+$/, '');
   const displayServer = serverUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  const onStagingServer = isTemporaryStagingUrl(activeBaseUrl);
+
+  const openPolicyUrl = async (path: '/privacy' | '/terms', label: string) => {
+    const target = `${activeBaseUrl}${path}`;
+    let parsed: URL;
+    try {
+      parsed = new URL(target);
+    } catch {
+      dialog.alert({
+        title: 'Invalid Link',
+        message: `${label} link is invalid.`,
+        tone: 'danger',
+      });
+      return;
+    }
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+      dialog.alert({
+        title: 'Secure Link Required',
+        message: `${label} requires a secure https:// server URL.`,
+        tone: 'warning',
+      });
+      return;
+    }
+    try {
+      await Linking.openURL(parsed.toString());
+    } catch {
+      dialog.alert({
+        title: 'Unable to Open Link',
+        message: `Please open ${parsed.toString()} in your browser.`,
+        tone: 'danger',
+      });
+    }
+  };
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -117,6 +168,11 @@ export const ProfileScreen: React.FC = () => {
         <InfoRow label="Academic Year" value={academicYear?.name} />
         <InfoRow label={t('connectedServer')} value={displayServer} singleLine />
         <InfoRow label={t('appVersion')} value={`v${APP_VERSION}`} />
+        {onStagingServer ? (
+          <View style={{ marginTop: spacing.sm }}>
+            <InfoBanner message="Connected to a temporary staging server." />
+          </View>
+        ) : null}
       </Card>
 
       <TouchableOpacity
@@ -132,6 +188,42 @@ export const ProfileScreen: React.FC = () => {
         </View>
         <Text style={styles.actionLabel}>{t('changePassword')}</Text>
         <Ionicons name="chevron-forward" size={18} color={colors.textLight} />
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.actionRow}
+        activeOpacity={0.8}
+        onPress={() => void openPolicyUrl('/privacy', 'Privacy Policy')}
+      >
+        <View style={[styles.actionIcon, { backgroundColor: colors.infoBg }]}>
+          <Ionicons name="shield-checkmark-outline" size={18} color={colors.info} />
+        </View>
+        <Text style={styles.actionLabel}>Privacy Policy</Text>
+        <Ionicons name="open-outline" size={17} color={colors.textLight} />
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.actionRow}
+        activeOpacity={0.8}
+        onPress={() => void openPolicyUrl('/terms', 'Terms')}
+      >
+        <View style={[styles.actionIcon, { backgroundColor: colors.surfaceAlt }]}>
+          <Ionicons name="document-text-outline" size={18} color={colors.textSecondary} />
+        </View>
+        <Text style={styles.actionLabel}>Terms of Service</Text>
+        <Ionicons name="open-outline" size={17} color={colors.textLight} />
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.actionRow}
+        activeOpacity={0.8}
+        onPress={() => void openPolicyUrl('/privacy', 'Account & Data Deletion')}
+      >
+        <View style={[styles.actionIcon, { backgroundColor: colors.dangerBg }]}>
+          <Ionicons name="trash-outline" size={18} color={colors.danger} />
+        </View>
+        <Text style={styles.actionLabel}>Account & Data Deletion Request</Text>
+        <Ionicons name="open-outline" size={17} color={colors.textLight} />
       </TouchableOpacity>
 
       <Button
@@ -163,6 +255,7 @@ export const ProfileScreen: React.FC = () => {
           autoCapitalize="none"
           containerStyle={{ marginTop: spacing.md }}
         />
+        <Text style={styles.pwHint}>Requirement: 8+ chars, letter + number</Text>
         <TextField
           label={t('confirmPassword')}
           value={confirmPassword}
@@ -252,4 +345,5 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
   },
   switchLabel: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
+  pwHint: { fontSize: 11.5, color: colors.textLight, marginTop: 4 },
 });

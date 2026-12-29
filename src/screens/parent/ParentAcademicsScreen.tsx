@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../../context/AuthContext';
+import { useDialog } from '../../context/DialogContext';
 import { useParentData } from '../../context/ParentContext';
 import { apiRequest } from '../../lib/api';
 import { formatDate, openPhoneCall } from '../../lib/format';
@@ -21,6 +22,7 @@ type SubTab = 'HOMEWORK' | 'SYLLABUS' | 'REPORTS' | 'LIBRARY' | 'TRANSPORT';
 
 export const ParentAcademicsScreen: React.FC = () => {
   const { t } = useAuth();
+  const dialog = useDialog();
   const { loading, refreshing, selectedChild, refresh } = useParentData();
   const [subTab, setSubTab] = useState<SubTab>('HOMEWORK');
   const [reportCard, setReportCard] = useState<ReportCardResponse | null>(null);
@@ -36,8 +38,13 @@ export const ParentAcademicsScreen: React.FC = () => {
         `/api/v1/exams/report-card/${examId}/${selectedChild.id}`
       );
       setReportCard(res);
-    } catch {
+    } catch (err) {
       setReportCard(null);
+      dialog.alert({
+        title: 'Report Card Error',
+        message: err instanceof Error ? err.message : t('errorGeneric'),
+        tone: 'danger',
+      });
     } finally {
       setReportLoading(false);
     }
@@ -124,7 +131,7 @@ export const ParentAcademicsScreen: React.FC = () => {
                 </View>
                 <View style={styles.scoreRow}>
                   <Text style={styles.scoreBig}>
-                    {rc.obtained} / {rc.max} ({rc.percentage}%)
+                    {rc.obtained} / {rc.max} ({rc.percentage != null ? `${rc.percentage}%` : '—'})
                   </Text>
                   <Text style={styles.meta}>{rc.remark}</Text>
                 </View>
@@ -196,8 +203,22 @@ export const ParentAcademicsScreen: React.FC = () => {
           <View>
             <InfoRow label="Student" value={`${reportCard.student.fullName} (${reportCard.student.grNo})`} />
             <InfoRow label="Total" value={`${reportCard.summary.totalObtained} / ${reportCard.summary.totalMax}`} />
-            <InfoRow label="Percentage" value={`${reportCard.summary.percentage}% (${reportCard.summary.grade})`} />
-            <InfoRow label="Class Rank" value={`#${reportCard.summary.rank} of ${reportCard.summary.classSize}`} />
+            <InfoRow
+              label="Percentage"
+              value={
+                reportCard.summary.percentage != null
+                  ? `${reportCard.summary.percentage}% (${reportCard.summary.grade})`
+                  : `— (${reportCard.summary.grade})`
+              }
+            />
+            {reportCard.summary.rank != null ? (
+              <InfoRow
+                label="Class Rank"
+                value={`#${reportCard.summary.rank} of ${reportCard.summary.classSize}`}
+              />
+            ) : (
+              <InfoRow label="Class Rank" value="—" />
+            )}
             <View style={{ marginTop: spacing.md }}>
               {reportCard.subjects.map((sub) => (
                 <View key={sub.subjectCode} style={styles.markRow}>

@@ -21,10 +21,31 @@ import {
 } from '../../components/ui';
 import { colors, radius, spacing } from '../../theme';
 
+const MAX_HOMEWORK_FILE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_HOMEWORK_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'application/pdf',
+]);
+
 interface PickedFile {
   uri: string;
   name: string;
   mimeType: string;
+  sizeBytes?: number | null;
+}
+
+function normalizeMimeType(rawMime: string | null | undefined, fileName: string): string {
+  const cleaned = (rawMime ?? '').split(';')[0].trim().toLowerCase();
+  if (cleaned === 'image/jpg') return 'image/jpeg';
+  if (cleaned) return cleaned;
+  const lowerName = fileName.toLowerCase();
+  if (lowerName.endsWith('.pdf')) return 'application/pdf';
+  if (lowerName.endsWith('.png')) return 'image/png';
+  if (lowerName.endsWith('.webp')) return 'image/webp';
+  if (lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) return 'image/jpeg';
+  return '';
 }
 
 export const StudentHomeworkScreen: React.FC = () => {
@@ -38,19 +59,44 @@ export const StudentHomeworkScreen: React.FC = () => {
 
   if (loading && !data) return <LoadingView label={t('loading')} />;
 
+  const validatePickedFile = (file: PickedFile): boolean => {
+    if (!ALLOWED_HOMEWORK_MIMES.has(file.mimeType)) {
+      dialog.alert({
+        title: 'Unsupported File Type',
+        message: 'Only PNG, JPEG, WEBP images and PDF files are allowed.',
+        tone: 'warning',
+      });
+      return false;
+    }
+    if (file.sizeBytes != null && file.sizeBytes > MAX_HOMEWORK_FILE_BYTES) {
+      dialog.alert({
+        title: 'File Too Large',
+        message: 'Please choose a file that is 5 MB or smaller.',
+        tone: 'warning',
+      });
+      return false;
+    }
+    return true;
+  };
+
   const pickDoc = async () => {
     try {
       const res = await DocumentPicker.getDocumentAsync({
-        type: ['application/pdf', 'image/*'],
+        type: ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'],
         copyToCacheDirectory: true,
       });
       if (!res.canceled && res.assets[0]) {
         const a = res.assets[0];
-        setPickedFile({
+        const name = a.name || `homework-${Date.now()}.pdf`;
+        const candidate: PickedFile = {
           uri: a.uri,
-          name: a.name || `homework-${Date.now()}.pdf`,
-          mimeType: a.mimeType || 'application/octet-stream',
-        });
+          name,
+          mimeType: normalizeMimeType(a.mimeType, name),
+          sizeBytes: a.size ?? null,
+        };
+        if (validatePickedFile(candidate)) {
+          setPickedFile(candidate);
+        }
       }
     } catch (err) {
       dialog.alert({
@@ -79,11 +125,15 @@ export const StudentHomeworkScreen: React.FC = () => {
       if (!res.canceled && res.assets[0]) {
         const a = res.assets[0];
         const filename = a.fileName || `homework-${Date.now()}.jpg`;
-        setPickedFile({
+        const candidate: PickedFile = {
           uri: a.uri,
           name: filename,
-          mimeType: a.mimeType || 'image/jpeg',
-        });
+          mimeType: normalizeMimeType(a.mimeType, filename),
+          sizeBytes: a.fileSize ?? null,
+        };
+        if (validatePickedFile(candidate)) {
+          setPickedFile(candidate);
+        }
       }
     } catch (err) {
       dialog.alert({
@@ -104,9 +154,12 @@ export const StudentHomeworkScreen: React.FC = () => {
       });
       return;
     }
+    if (pickedFile && !validatePickedFile(pickedFile)) {
+      return;
+    }
     setSubmitting(true);
+    let uploadedFileId: string | undefined;
     try {
-      let uploadedFileId: string | undefined;
       if (pickedFile) {
         const up = await uploadHomeworkFile({
           studentId: data.student.id,
@@ -138,11 +191,23 @@ export const StudentHomeworkScreen: React.FC = () => {
       setPickedFile(null);
       await refresh(true);
     } catch (err) {
-      dialog.alert({
-        title: 'Upload Failed',
-        message: err instanceof Error ? err.message : t('errorGeneric'),
-        tone: 'danger',
-      });
+      if (uploadedFileId) {
+        setPickedFile(null);
+        await refresh(true);
+        dialog.alert({
+          title: 'Partially Submitted',
+          message: `File uploaded, but note failed to save: ${
+            err instanceof Error ? err.message : t('errorGeneric')
+          }`,
+          tone: 'warning',
+        });
+      } else {
+        dialog.alert({
+          title: 'Upload Failed',
+          message: err instanceof Error ? err.message : t('errorGeneric'),
+          tone: 'danger',
+        });
+      }
     } finally {
       setSubmitting(false);
     }

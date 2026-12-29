@@ -22,7 +22,7 @@ import { colors, radius, spacing } from '../../theme';
 export const StaffHomeScreen: React.FC<{
   navigation?: { navigate: (screen: string) => void };
 }> = ({ navigation }) => {
-  const { user, school, t } = useAuth();
+  const { user, school, t, hasPermission, isModuleEnabled } = useAuth();
   const isSuper = user?.role === 'SUPER_ADMIN' && !school;
 
   const [saas, setSaas] = useState<SuperAdminOverviewResponse | null>(null);
@@ -41,12 +41,24 @@ export const StaffHomeScreen: React.FC<{
         const res = await apiRequest<SuperAdminOverviewResponse>('/api/v1/super-admin/overview');
         setSaas(res);
       } else {
-        const [dRes, nRes] = await Promise.all([
+        const [dRes, nRes] = await Promise.allSettled([
           apiRequest<SchoolDashboardResponse>('/api/v1/school/dashboard'),
-          apiRequest<{ data: NoticeRecord[] }>('/api/v1/comms/notices').catch(() => ({ data: [] })),
+          apiRequest<{ data: NoticeRecord[] }>('/api/v1/comms/notices'),
         ]);
-        setDash(dRes);
-        setNotices((nRes.data ?? []).slice(0, 3));
+        if (dRes.status === 'fulfilled') {
+          setDash(dRes.value);
+        } else {
+          throw dRes.reason;
+        }
+        if (nRes.status === 'fulfilled') {
+          setNotices((nRes.value.data ?? []).slice(0, 3));
+        } else {
+          setError(
+            nRes.reason instanceof Error
+              ? `Notices unavailable: ${nRes.reason.message}`
+              : 'Unable to load notices.'
+          );
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t('errorGeneric'));
@@ -219,50 +231,7 @@ export const StaffHomeScreen: React.FC<{
               <View style={styles.quickRow}>
                 {user?.role === 'ACCOUNTANT' ? (
                   <>
-                    <TouchableOpacity
-                      style={styles.quickBtn}
-                      activeOpacity={0.8}
-                      onPress={() => navigation.navigate('Fees')}
-                    >
-                      <View style={styles.quickIconWrap}>
-                        <Ionicons name="wallet-outline" size={20} color={colors.primary} />
-                      </View>
-                      <Text style={styles.quickLabel}>{t('tabFees')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.quickBtn}
-                      activeOpacity={0.8}
-                      onPress={() => navigation.navigate('StaffLeaves')}
-                    >
-                      <View style={styles.quickIconWrap}>
-                        <Ionicons name="briefcase-outline" size={20} color={colors.primary} />
-                      </View>
-                      <Text style={styles.quickLabel}>{t('staff')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.quickBtn}
-                      activeOpacity={0.8}
-                      onPress={() => navigation.navigate('Transport')}
-                    >
-                      <View style={styles.quickIconWrap}>
-                        <Ionicons name="bus-outline" size={20} color={colors.primary} />
-                      </View>
-                      <Text style={styles.quickLabel}>{t('transport')}</Text>
-                    </TouchableOpacity>
-                  </>
-                ) : (
-                  <>
-                    <TouchableOpacity
-                      style={styles.quickBtn}
-                      activeOpacity={0.8}
-                      onPress={() => navigation.navigate('Attend')}
-                    >
-                      <View style={styles.quickIconWrap}>
-                        <Ionicons name="checkmark-circle-outline" size={20} color={colors.primary} />
-                      </View>
-                      <Text style={styles.quickLabel}>{t('markAttendance')}</Text>
-                    </TouchableOpacity>
-                    {user?.role === 'SCHOOL_ADMIN' || user?.role === 'RECEPTIONIST' ? (
+                    {hasPermission('fees:read') && isModuleEnabled('Finance') ? (
                       <TouchableOpacity
                         style={styles.quickBtn}
                         activeOpacity={0.8}
@@ -274,16 +243,93 @@ export const StaffHomeScreen: React.FC<{
                         <Text style={styles.quickLabel}>{t('tabFees')}</Text>
                       </TouchableOpacity>
                     ) : null}
-                    <TouchableOpacity
-                      style={styles.quickBtn}
-                      activeOpacity={0.8}
-                      onPress={() => navigation.navigate('Students')}
-                    >
-                      <View style={styles.quickIconWrap}>
-                        <Ionicons name="search-outline" size={20} color={colors.primary} />
-                      </View>
-                      <Text style={styles.quickLabel}>{t('tabStudents')}</Text>
-                    </TouchableOpacity>
+                    {hasPermission('staff:read') && isModuleEnabled('Teacher') ? (
+                      <TouchableOpacity
+                        style={styles.quickBtn}
+                        activeOpacity={0.8}
+                        onPress={() => navigation.navigate('StaffLeaves')}
+                      >
+                        <View style={styles.quickIconWrap}>
+                          <Ionicons name="briefcase-outline" size={20} color={colors.primary} />
+                        </View>
+                        <Text style={styles.quickLabel}>{t('staff')}</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    {hasPermission('transport:read') && isModuleEnabled('Transport') ? (
+                      <TouchableOpacity
+                        style={styles.quickBtn}
+                        activeOpacity={0.8}
+                        onPress={() => navigation.navigate('Transport')}
+                      >
+                        <View style={styles.quickIconWrap}>
+                          <Ionicons name="bus-outline" size={20} color={colors.primary} />
+                        </View>
+                        <Text style={styles.quickLabel}>{t('transport')}</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    {hasPermission('attendance:read') ? (
+                      <TouchableOpacity
+                        style={styles.quickBtn}
+                        activeOpacity={0.8}
+                        onPress={() => navigation.navigate('Attend')}
+                      >
+                        <View style={styles.quickIconWrap}>
+                          <Ionicons name="checkmark-circle-outline" size={20} color={colors.primary} />
+                        </View>
+                        <Text style={styles.quickLabel}>{t('markAttendance')}</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    {hasPermission('fees:read') && isModuleEnabled('Finance') ? (
+                      <TouchableOpacity
+                        style={styles.quickBtn}
+                        activeOpacity={0.8}
+                        onPress={() => navigation.navigate('Fees')}
+                      >
+                        <View style={styles.quickIconWrap}>
+                          <Ionicons name="wallet-outline" size={20} color={colors.primary} />
+                        </View>
+                        <Text style={styles.quickLabel}>{t('tabFees')}</Text>
+                      </TouchableOpacity>
+                    ) : user?.role === 'TEACHER' &&
+                      hasPermission('exams:read') &&
+                      isModuleEnabled('Examination') ? (
+                      <TouchableOpacity
+                        style={styles.quickBtn}
+                        activeOpacity={0.8}
+                        onPress={() => navigation.navigate('Exams')}
+                      >
+                        <View style={styles.quickIconWrap}>
+                          <Ionicons name="ribbon-outline" size={20} color={colors.primary} />
+                        </View>
+                        <Text style={styles.quickLabel}>{t('tabExams')}</Text>
+                      </TouchableOpacity>
+                    ) : hasPermission('transport:read') && isModuleEnabled('Transport') ? (
+                      <TouchableOpacity
+                        style={styles.quickBtn}
+                        activeOpacity={0.8}
+                        onPress={() => navigation.navigate('Transport')}
+                      >
+                        <View style={styles.quickIconWrap}>
+                          <Ionicons name="bus-outline" size={20} color={colors.primary} />
+                        </View>
+                        <Text style={styles.quickLabel}>{t('transport')}</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    {hasPermission('students:read') ? (
+                      <TouchableOpacity
+                        style={styles.quickBtn}
+                        activeOpacity={0.8}
+                        onPress={() => navigation.navigate('Students')}
+                      >
+                        <View style={styles.quickIconWrap}>
+                          <Ionicons name="search-outline" size={20} color={colors.primary} />
+                        </View>
+                        <Text style={styles.quickLabel}>{t('tabStudents')}</Text>
+                      </TouchableOpacity>
+                    ) : null}
                   </>
                 )}
               </View>

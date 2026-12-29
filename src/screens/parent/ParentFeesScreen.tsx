@@ -120,7 +120,12 @@ export const ParentFeesScreen: React.FC = () => {
                 <Text style={styles.sectionSub}>Receipts</Text>
                 {selectedInv.payments.map((p) => (
                   <View key={p.id} style={styles.receiptBox}>
-                    <Text style={styles.receiptNo}>{p.receiptNo}</Text>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.receiptNo}>{p.receiptNo}</Text>
+                      {p.amountInr != null ? (
+                        <Text style={styles.receiptAmt}>{formatINR(p.amountInr)}</Text>
+                      ) : null}
+                    </View>
                     <Text style={styles.meta}>
                       {p.method} · {formatDate(p.paidAt)}
                     </Text>
@@ -175,4 +180,5 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   receiptNo: { fontSize: 14, fontWeight: '800', color: colors.primaryDark },
+  receiptAmt: { fontSize: 14, fontWeight: '800', color: colors.success },
 });

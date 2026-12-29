@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../../context/AuthContext';
+import { useDialog } from '../../context/DialogContext';
 import { useStudentData } from './StudentHomeScreen';
 import { apiRequest } from '../../lib/api';
 import { formatDate } from '../../lib/format';
@@ -21,6 +22,7 @@ type Tab = 'EXAMS' | 'LIBRARY';
 
 export const StudentExamsScreen: React.FC = () => {
   const { t } = useAuth();
+  const dialog = useDialog();
   const { loading, refreshing, data, refresh } = useStudentData();
   const [tab, setTab] = useState<Tab>('EXAMS');
   const [report, setReport] = useState<ReportCardResponse | null>(null);
@@ -36,8 +38,13 @@ export const StudentExamsScreen: React.FC = () => {
         `/api/v1/exams/report-card/${examId}/${data.student.id}`
       );
       setReport(res);
-    } catch {
+    } catch (err) {
       setReport(null);
+      dialog.alert({
+        title: 'Report Card Error',
+        message: err instanceof Error ? err.message : t('errorGeneric'),
+        tone: 'danger',
+      });
     } finally {
       setLoadingReport(false);
     }
@@ -79,7 +86,15 @@ export const StudentExamsScreen: React.FC = () => {
                     </Text>
                   </View>
                   {ex.hasMarks ? (
-                    <Badge label={`${ex.percentage}% (${ex.grade})`} bg={colors.primaryLight} fg={colors.primaryDark} />
+                    <Badge
+                      label={
+                        ex.percentage != null
+                          ? `${ex.percentage}% (${ex.grade})`
+                          : `— (${ex.grade})`
+                      }
+                      bg={colors.primaryLight}
+                      fg={colors.primaryDark}
+                    />
                   ) : (
                     <Badge label="UPCOMING" status="SCHEDULED" />
                   )}
@@ -137,8 +152,22 @@ export const StudentExamsScreen: React.FC = () => {
         {report ? (
           <View>
             <InfoRow label="Total" value={`${report.summary.totalObtained} / ${report.summary.totalMax}`} />
-            <InfoRow label="Percentage" value={`${report.summary.percentage}% (${report.summary.grade})`} />
-            <InfoRow label="Rank" value={`#${report.summary.rank} / ${report.summary.classSize}`} />
+            <InfoRow
+              label="Percentage"
+              value={
+                report.summary.percentage != null
+                  ? `${report.summary.percentage}% (${report.summary.grade})`
+                  : `— (${report.summary.grade})`
+              }
+            />
+            {report.summary.rank != null ? (
+              <InfoRow
+                label="Rank"
+                value={`#${report.summary.rank} / ${report.summary.classSize}`}
+              />
+            ) : (
+              <InfoRow label="Rank" value="—" />
+            )}
             <View style={{ marginTop: spacing.md }}>
               {report.subjects.map((sub) => (
                 <View key={sub.subjectCode} style={styles.markRow}>
